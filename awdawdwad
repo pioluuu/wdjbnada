@@ -1,0 +1,371 @@
+local Players           = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService       = game:GetService("HttpService")
+
+local lp = Players.LocalPlayer
+
+-- !! Palitan ng BAGONG webhook (yung dati ay na-expose na) !!
+local WEBHOOK_URL = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
+
+-- true = ipi-print lahat ng tawag sa TradeFunction (para makita mo kung tumatama yung hook)
+local DEBUG = true
+
+local function dprint(...)
+    if DEBUG then print("[Trade Monitor]", ...) end
+end
+
+local httpRequest = (syn and syn.request)
+    or (http and http.request)
+    or http_request
+    or request
+    or httprequest
+    or (fluxus and fluxus.request)
+
+local Remotes       = ReplicatedStorage:WaitForChild("Remotes", 10)
+local TradeFunction = Remotes and Remotes:WaitForChild("TradeFunction", 10)
+local CommF         = Remotes and Remotes:WaitForChild("CommF_", 10)
+
+assert(httpRequest, "[Trade Monitor] Walang http request function ang executor mo")
+assert(hookmetamethod or hookfunction, "[Trade Monitor] Walang hookmetamethod/hookfunction ang executor mo")
+assert(TradeFunction and CommF, "[Trade Monitor] Remotes not found")
+assert(not WEBHOOK_URL:find("PUT_NEW_WEBHOOK"), "[Trade Monitor] Ilagay mo muna yung webhook URL sa WEBHOOK_URL")
+
+local cclosure = newcclosure or function(f) return f end
+
+----------------------------------------------------------------
+-- STATE
+----------------------------------------------------------------
+local currentTrade = {
+    givenItems  = {},   -- { {remoteName=, count=} }
+    invBefore   = nil,  -- inventory snapshot BAGO maglagay ng item sa trade
+    fetchingInv = false,
+    watching    = false,
+}
+
+local function resetTrade()
+    currentTrade.givenItems  = {}
+    currentTrade.invBefore   = nil
+    currentTrade.fetchingInv = false
+    currentTrade.watching    = false
+end
+
+----------------------------------------------------------------
+-- HELPERS
+----------------------------------------------------------------
+local function trim(s)
+    return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function getInventory()
+    local ok, result = pcall(function()
+        return CommF:InvokeServer("getInventory")
+    end)
+    if not ok or type(result) ~= "table" then return {} end
+    return result
+end
+
+local function buildInvMaps(inv)
+    local counts, names = {}, {}
+    for _, item in pairs(inv) do
+        if type(item) == "table" and item.Name then
+            counts[item.Name] = item.Count or 1
+            names[item.Name]  = item.DisplayName or item.Name
+        end
+    end
+    return counts, names
+end
+
+local function addToItemList(list, remoteName)
+    for _, entry in ipairs(list) do
+        if entry.remoteName == remoteName then
+            entry.count = entry.count + 1
+            return
+        end
+    end
+    table.insert(list, { remoteName = remoteName, count = 1 })
+end
+
+local function removeFromItemList(list, remoteName)
+    for i = #list, 1, -1 do
+        local entry = list[i]
+        if entry.remoteName == remoteName then
+            entry.count = entry.count - 1
+            if entry.count <= 0 then table.remove(list, i) end
+            break
+        end
+    end
+end
+
+local function getTradeGui()
+    local pg   = lp:FindFirstChild("PlayerGui")
+    local main = pg and pg:FindFirstChild("Main")
+    return main and main:FindFirstChild("Trade")
+end
+
+-- Returns list of { displayName=, count= } (grouped) from partner's side
+local function readPartnerSideFromGui()
+    local grouped, order = {}, {}
+    pcall(function()
+        local tradeGui  = getTradeGui()
+        local container = tradeGui and tradeGui:FindFirstChild("Container")
+        local slot1     = container and container:FindFirstChild("1")
+        if not slot1 then return end
+        for _, child in ipairs(slot1:GetDescendants()) do
+            if child:IsA("TextLabel") then
+                local txt = trim(child.Text)
+                if txt ~= "" and not txt:match("^x?%d+$") then
+                    if not grouped[txt] then
+                        grouped[txt] = { displayName = txt, count = 0 }
+                        table.insert(order, grouped[txt])
+                    end
+                    grouped[txt].count = grouped[txt].count + 1
+                end
+            end
+        end
+    end)
+    return order
+end
+
+local function readPartnerNameFromGui()
+    local name
+    pcall(function()
+        local tradeGui  = getTradeGui()
+        local container = tradeGui and tradeGui:FindFirstChild("Container")
+        local slot2     = container and container:FindFirstChild("2")
+        local nameLabel = slot2 and slot2:FindFirstChild("TextLabel")
+        if nameLabel and nameLabel:IsA("TextLabel") then
+            local txt = trim(nameLabel.Text)
+            if txt ~= "" then name = txt end
+        end
+    end)
+    return name
+end
+
+local function isTradeGuiVisible()
+    local v = false
+    pcall(function()
+        local g = getTradeGui()
+        if g then v = g.Visible end
+    end)
+    return v
+end
+
+----------------------------------------------------------------
+-- WEBHOOK
+----------------------------------------------------------------
+local function sendTradeWebhook(givenItems, receivedItems, partnerName)
+    if #givenItems == 0 and #receivedItems == 0 then
+        dprint("Walang given/received items → hindi nag-send")
+        return
+    end
+
+    local function formatItems(items)
+        if #items == 0 then return "None" end
+        local lines = {}
+        for _, entry in ipairs(items) do
+            table.insert(lines, string.format("• **%s** x%d", tostring(entry.displayName), entry.count))
+        end
+        local text = table.concat(lines, "\n")
+        if #text > 1000 then text = text:sub(1, 997) .. "..." end -- Discord field limit 1024
+        return text
+    end
+
+    local function total(items)
+        local n = 0
+        for _, e in ipairs(items) do n = n + e.count end
+        return n
+    end
+
+    local givenCount, receivedCount = total(givenItems), total(receivedItems)
+
+    local embed = {
+        title       = "✅ Trade Success",
+        description = string.format("**%s** completed a trade with **%s**", lp.Name, partnerName or "Unknown Player"),
+        color       = 0x00FF00,
+        fields      = {
+            { name = "👤 Trader (You)", value = string.format("```\nName    : %s\nDisplay : %s\nUser ID : %d\n```", lp.Name, lp.DisplayName, lp.UserId), inline = true },
+            { name = "🤝 Traded With", value = string.format("```\nName : %s\n```", partnerName or "Unknown Player"), inline = true },
+            { name = string.format("📤 Items Given (%d)", givenCount), value = formatItems(givenItems), inline = false },
+            { name = string.format("📥 Items Received (%d)", receivedCount), value = formatItems(receivedItems), inline = false },
+            { name = "📃 Server Info", value = string.format("```\nPlace ID : %d\nJob ID   : %s\n```", game.PlaceId, tostring(game.JobId)), inline = false },
+        },
+        footer    = { text = "Blox Fruits Trade Monitor • " .. os.date("%Y-%m-%d %H:%M:%S") },
+        timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+    }
+
+    local payload = {
+        content          = "@everyone **Trade Success!**",
+        allowed_mentions = { parse = { "everyone" } },
+        embeds           = { embed },
+    }
+
+    local ok, res = pcall(function()
+        return httpRequest({
+            Url     = WEBHOOK_URL,
+            Method  = "POST",
+            Headers = { ["Content-Type"] = "application/json" },
+            Body    = HttpService:JSONEncode(payload),
+        })
+    end)
+
+    -- Discord: 204 = success. Kapag 400/401/404, ipi-print yung body para makita yung dahilan.
+    if not ok then
+        warn("[Trade Monitor] Webhook request ERROR:", res)
+    elseif type(res) == "table" and res.StatusCode and (res.StatusCode < 200 or res.StatusCode >= 300) then
+        warn("[Trade Monitor] Webhook FAILED:", res.StatusCode, res.Body)
+    else
+        dprint("Webhook sent:", type(res) == "table" and res.StatusCode or "ok")
+    end
+end
+
+----------------------------------------------------------------
+-- INVENTORY SNAPSHOT (kinukuha bago mailagay ang unang item)
+----------------------------------------------------------------
+local function ensureInvSnapshot()
+    if currentTrade.invBefore or currentTrade.fetchingInv then return end
+    currentTrade.fetchingInv = true
+    local inv = getInventory()
+    -- kung na-reset na habang naghihintay, huwag nang i-set
+    if currentTrade.fetchingInv then
+        currentTrade.invBefore   = inv
+        currentTrade.fetchingInv = false
+    end
+end
+
+----------------------------------------------------------------
+-- TRADE WATCHER (runs in its own thread after Accept)
+----------------------------------------------------------------
+local function watchTrade()
+    if currentTrade.watching then return end
+    currentTrade.watching = true
+
+    task.spawn(function()
+        -- hintayin kung kinukuha pa yung snapshot
+        local t = 0
+        while currentTrade.fetchingInv and t < 5 do t = t + task.wait(0.1) end
+
+        local givenSnapshot = currentTrade.givenItems
+        local invBefore     = currentTrade.invBefore or getInventory()
+        local countsBefore, names = buildInvMaps(invBefore)
+
+        local partnerName   = readPartnerNameFromGui()
+        local receivedItems = readPartnerSideFromGui()
+
+        -- hintayin hanggang magsara yung Trade GUI (max 60s, para may oras yung partner mag-accept)
+        local closed = false
+        for _ = 1, 120 do
+            task.wait(0.5)
+            if not currentTrade.watching then
+                dprint("Trade cancelled habang naghihintay → skipped")
+                return
+            end
+            if isTradeGuiVisible() then
+                local fresh = readPartnerSideFromGui()
+                if #fresh > 0 then receivedItems = fresh end
+                partnerName = readPartnerNameFromGui() or partnerName
+            else
+                closed = true
+                break
+            end
+        end
+
+        if not closed then
+            dprint("Trade GUI still open after timeout → skipped")
+            resetTrade()
+            return
+        end
+
+        -- Verify na may nawala talaga sa inventory (para hindi mag-false positive pag nag-cancel)
+        local success = true
+        if #givenSnapshot > 0 and next(countsBefore) ~= nil then
+            task.wait(1.5) -- bigyan ng oras mag-update ang server
+            local countsAfter = buildInvMaps(getInventory())
+            if next(countsAfter) ~= nil then
+                success = false
+                for _, g in ipairs(givenSnapshot) do
+                    if (countsAfter[g.remoteName] or 0) < (countsBefore[g.remoteName] or 0) then
+                        success = true
+                        break
+                    end
+                end
+            end
+        end
+
+        dprint("success =", success, "| given:", #givenSnapshot, "| received:", #receivedItems)
+
+        if success then
+            local givenForHook = {}
+            for _, g in ipairs(givenSnapshot) do
+                table.insert(givenForHook, {
+                    displayName = names[g.remoteName] or tostring(g.remoteName):match("^([^-]+)") or g.remoteName,
+                    count       = g.count,
+                })
+            end
+            sendTradeWebhook(givenForHook, receivedItems, partnerName)
+        end
+
+        resetTrade()
+    end)
+end
+
+----------------------------------------------------------------
+-- TRADE ACTION HANDLER
+----------------------------------------------------------------
+local function onTradeAction(action, arg1)
+    local a = tostring(action):lower()
+    dprint("TradeFunction:", a, tostring(arg1))
+
+    if a == "additem" and arg1 then
+        addToItemList(currentTrade.givenItems, arg1)
+        ensureInvSnapshot()
+    elseif a == "removeitem" and arg1 then
+        removeFromItemList(currentTrade.givenItems, arg1)
+    elseif a == "accept" then
+        watchTrade()
+    elseif a == "cancel" or a == "decline" then
+        resetTrade()
+    end
+end
+
+----------------------------------------------------------------
+-- HOOK
+-- Ang laro ay tumatawag ng TradeFunction:InvokeServer(...) — dumadaan ito sa
+-- __namecall, HINDI sa TradeFunction.InvokeServer function. Kaya hindi tumatama
+-- yung dating hookfunction, at hindi kailanman natatawag ang webhook.
+----------------------------------------------------------------
+if hookmetamethod and getnamecallmethod then
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", cclosure(function(self, ...)
+        if rawequal(self, TradeFunction) and getnamecallmethod() == "InvokeServer"
+            and not (checkcaller and checkcaller()) then
+            local action, arg1 = ...
+            -- hiwalay na thread para walang yield sa loob ng metamethod
+            task.spawn(onTradeAction, action, arg1)
+        end
+        return oldNamecall(self, ...)
+    end))
+    dprint("Hooked via __namecall")
+else
+    -- fallback para sa executor na walang hookmetamethod
+    local oldInvoke
+    oldInvoke = hookfunction(TradeFunction.InvokeServer, cclosure(function(self, ...)
+        if rawequal(self, TradeFunction) then
+            local action, arg1 = ...
+            task.spawn(onTradeAction, action, arg1)
+        end
+        return oldInvoke(self, ...)
+    end))
+    dprint("Hooked via hookfunction (fallback)")
+end
+
+print("[Trade Monitor] ✅ Active. Waiting for trades...")
+
+-- Test webhook manually
+getgenv().ForceSendTrade = function()
+    sendTradeWebhook(
+        { { displayName = "Dragon",  count = 1 } },
+        { { displayName = "Kitsune", count = 1 } },
+        "TestPartner"
+    )
+end
+print("[Trade Monitor] Run `getgenv().ForceSendTrade()` to test the webhook.")
