@@ -1,1 +1,290 @@
-...
+-- Trade Webhook (Sea 2 / Sea 3), tracks fruits plus configurable extra inventory types
+
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local LocalPlayer = Players.LocalPlayer
+
+------------------------------------------------------------------------
+-- CONFIG
+------------------------------------------------------------------------
+local Config = {
+    WebhookUrl = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91",
+
+    -- No allowlist: any trade with any player is reported.
+
+    -- UNVERIFIED: "getInventoryFor" is not a remote confirmed to exist on CommF_ in this
+    -- build. It is an assumption carried over from your original script. If it errors,
+    -- receiver detection silently falls back to "Unknown" and the trade still gets logged.
+    TryDetectReceiver = true,
+
+    -- Inventory item.Type values to track.
+    -- "Blox Fruit": taken from your original script (confirmed by you).
+    -- Skins / premium: UNSET. The Type string is unknown until you run discovery.
+    -- Once you read it from the console, add it here, e.g. ["<TypeFromConsole>"] = true
+    TrackedTypes = {
+        ["Blox Fruit"] = true,
+    },
+
+    -- Quick path: track every item type. Can false-trigger if something is consumed/used
+    -- instead of traded, so it is off by default.
+    TrackAllTypes = false,
+
+    -- Prints every item.Type found in your inventory (with one sample entry each)
+    -- so you can read the real Type names for skins and premium items.
+    DiscoveryMode = true,
+
+    PollSeconds = 2,
+    StartDelaySeconds = 2,
+}
+
+------------------------------------------------------------------------
+-- HTTP
+------------------------------------------------------------------------
+local http_request = (syn and syn.request) or (http and http.request)
+    or http_request or (fluxus and fluxus.request) or request
+
+local function postWebhook(payload)
+    if not http_request then return false end
+    local okEncode, body = pcall(HttpService.JSONEncode, HttpService, payload)
+    if not okEncode then return false end
+    local ok, res = pcall(http_request, {
+        Url = Config.WebhookUrl,
+        Method = "POST",
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body,
+    })
+    if not ok or type(res) ~= "table" then return false end
+    local code = res.StatusCode or 0
+    return code >= 200 and code < 300
+end
+
+------------------------------------------------------------------------
+-- Remotes
+------------------------------------------------------------------------
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local CommF = Remotes:WaitForChild("CommF_")
+
+-- Returns nil on failure. A failed call must NOT look like an empty inventory,
+-- otherwise every item appears "traded".
+local function getInventory()
+    local ok, result = pcall(function()
+        return CommF:InvokeServer("getInventory")
+    end)
+    if ok and type(result) == "table" then
+        return result
+    end
+    return nil
+end
+
+------------------------------------------------------------------------
+-- Pure helpers
+------------------------------------------------------------------------
+local function getSeaName()
+    if game.PlaceId == 4442272183 then
+        return "Sea 2"
+    end
+    return "Sea 3 / other"
+end
+
+local function isTracked(itemType)
+    if Config.TrackAllTypes then return true end
+    return Config.TrackedTypes[itemType] == true
+end
+
+-- Returns { [key] = { type, name, count } }
+local function snapshot(inventory)
+    local snap = {}
+    for _, item in pairs(inventory) do
+        if type(item) == "table" and type(item.Name) == "string" and isTracked(item.Type) then
+            local isFruit = item.Type == "Blox Fruit"
+            -- Fruit suffix stripping kept from your original; other types keep their full name.
+            local name = isFruit and (item.Name:match("^(.+)%-.+$") or item.Name) or item.Name
+            local count = tonumber(item.Count)
+            -- ASSUMPTION: non-fruit entries with no Count field are single owned items.
+            if count == nil and not isFruit then count = 1 end
+            if count and count > 0 then
+                local key = tostring(item.Type) .. ":" .. name
+                local entry = snap[key]
+                if entry then
+                    entry.count += count
+                else
+                    snap[key] = { type = item.Type, name = name, count = count }
+                end
+            end
+        end
+    end
+    return snap
+end
+
+-- Items whose count dropped from `before` to `after`.
+local function diffLost(before, after)
+    local lost = {}
+    for key, entry in pairs(before) do
+        local nowCount = after[key] and after[key].count or 0
+        if nowCount < entry.count then
+            table.insert(lost, {
+                type = entry.type,
+                name = entry.name,
+                count = entry.count - nowCount,
+            })
+        end
+    end
+    table.sort(lost, function(a, b)
+        return (a.type .. a.name) < (b.type .. b.name)
+    end)
+    return lost
+end
+
+local function formatLost(lost)
+    local lines = {}
+    for _, e in ipairs(lost) do
+        if e.type == "Blox Fruit" then
+            table.insert(lines, e.name .. " x" .. e.count)
+        else
+            table.insert(lines, "[" .. tostring(e.type) .. "] " .. e.name .. " x" .. e.count)
+        end
+    end
+    local text = table.concat(lines, "\n")
+    if text == "" then text = "No items" end
+    -- Discord embed field values are capped at 1024 characters (including the code fence).
+    if #text > 980 then
+        text = text:sub(1, 960) .. "\n...(truncated)"
+    end
+    return text
+end
+
+------------------------------------------------------------------------
+-- Discovery (reads real Type names for skins / premium)
+------------------------------------------------------------------------
+local function runDiscovery(inventory)
+    local byType = {}
+    for _, item in pairs(inventory) do
+        if type(item) == "table" then
+            local t = tostring(item.Type)
+            local bucket = byType[t]
+            if not bucket then
+                bucket = { n = 0, sample = item }
+                byType[t] = bucket
+            end
+            bucket.n += 1
+        end
+    end
+    print("[Trade Bot] discovery: item Types in your inventory")
+    for t, bucket in pairs(byType) do
+        local fields = {}
+        for k, v in pairs(bucket.sample) do
+            local tv = type(v)
+            if tv == "string" or tv == "number" or tv == "boolean" then
+                table.insert(fields, tostring(k) .. "=" .. tostring(v))
+            end
+        end
+        table.sort(fields)
+        print(string.format("[Trade Bot]   Type=%q entries=%d tracked=%s sample{%s}",
+            t, bucket.n, tostring(isTracked(t)), table.concat(fields, ", ")))
+    end
+end
+
+------------------------------------------------------------------------
+-- Receiver (best effort, NOT verified against the actual trade)
+--
+-- There is no confirmed remote or event in this build that names the trade
+-- partner directly, so this guesses by checking whether another player's
+-- inventory gained the same items the local player lost. UNVERIFIED: relies
+-- on "getInventoryFor" existing and returning another player's inventory.
+------------------------------------------------------------------------
+local function detectReceiverByGain(lost)
+    if not Config.TryDetectReceiver then return "Unknown" end
+
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local ok, inv = pcall(function()
+                return CommF:InvokeServer("getInventoryFor", plr.Name)
+            end)
+            if ok and type(inv) == "table" then
+                local other = snapshot(inv)
+                local allGained = true
+                for _, e in ipairs(lost) do
+                    local key = tostring(e.type) .. ":" .. e.name
+                    local otherCount = other[key] and other[key].count or 0
+                    if otherCount < e.count then
+                        allGained = false
+                        break
+                    end
+                end
+                if allGained then return plr.Name end
+            end
+        end
+    end
+    return "Unknown"
+end
+
+------------------------------------------------------------------------
+-- Webhook
+------------------------------------------------------------------------
+local function sendSuccessWebhook(receiverText, lost, executorName)
+    return postWebhook({
+        username = "Trade Bot",
+        embeds = {{
+            title = "✅ TRADE SUCCESSFUL",
+            color = 0x0000FF,
+            fields = {
+                { name = "🧑‍💻 Executor", value = "```\n" .. (executorName or "Unknown") .. "\n```", inline = true },
+                { name = "📦 Items Traded",    value = "```\n" .. formatLost(lost) .. "\n```",          inline = false },
+                { name = "👤 Receiver",        value = "```\n" .. receiverText .. "\n```",               inline = true  },
+                { name = "📍 Sea",             value = "```\n" .. getSeaName() .. "\n```",               inline = true  },
+                { name = "⏰ Completed",       value = os.date("%Y-%m-%d %H:%M:%S"),                     inline = false },
+            },
+            footer = { text = "Trade Bot • SUCCESS" },
+            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
+        }},
+    })
+end
+
+------------------------------------------------------------------------
+-- Main
+------------------------------------------------------------------------
+task.spawn(function()
+    task.wait(Config.StartDelaySeconds)
+
+    local baselineInv = getInventory()
+    while not baselineInv do
+        task.wait(Config.PollSeconds)
+        baselineInv = getInventory()
+    end
+
+    if Config.DiscoveryMode then
+        runDiscovery(baselineInv)
+    end
+
+    local baseline = snapshot(baselineInv)
+
+    -- No receiver list to wait on anymore, so this just runs for as long as the
+    -- script is loaded, reporting every loss it sees from any trade with anyone.
+    while true do
+        task.wait(Config.PollSeconds)
+
+        local currentInv = getInventory()
+        if currentInv then
+            local current = snapshot(currentInv)
+            local lost = diffLost(baseline, current)
+
+            if #lost > 0 then
+                -- let a multi-item trade finish landing, then re-read once
+                task.wait(1)
+                local settledInv = getInventory()
+                if settledInv then
+                    current = snapshot(settledInv)
+                    lost = diffLost(baseline, current)
+                end
+
+                if #lost > 0 then
+                    local receiverName = detectReceiverByGain(lost)
+                    sendSuccessWebhook(receiverName, lost, LocalPlayer and LocalPlayer.Name)
+                    -- re-baseline so a later trade is reported separately
+                    baseline = current
+                end
+            end
+        end
+    end
+end)
