@@ -5,7 +5,7 @@ local HttpService = game:GetService("HttpService")
 local LocalPlayer = Players.LocalPlayer
 
 -- Replace this with a newly created, unexposed Discord webhook URL.
-local WebhookUrl = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
+local WebhookUrl = "https://discord.com/api/webhooks/1578063786781311098/zLLm0qTr05Pryrl82LqPkzKMd-RiLM_d7Ix_1IKh9246Jw9uB-zjLLfFyasXwgEuY8xB"
 
 local TargetReceivers = {
 	"Pioluhhh", "Pyoluhhh", "Jaswin222345", "tallsmash9",
