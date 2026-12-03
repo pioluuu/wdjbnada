@@ -1,176 +1,189 @@
--- Extracted: Trade Monitor + Discord Webhook
--- Original: Script Lynx (Temphorious)
--- Mode: Monitoring only (No auto-trade / No auto-accept)
--- Updated: Removed Teleport Script, Updated Receivers
-
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
-local HttpService = game:GetService("HttpService")
-local RunService = game:GetService("RunService")
-
 local LocalPlayer = Players.LocalPlayer
-local CommF = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("CommF_")
+local HttpService = game:GetService("HttpService")
 
-local http_request = (syn and syn.request) or (http and http.request) or http_request
-    or (fluxus and fluxus.request) or request
+local WebhookUrl = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
 
-local request_func = http_request or function(args)
-    if args.Method == "GET" then
-        return {Body = game:HttpGet(args.Url), Success = true}
-    end
-    return {Success = false}
-end
-
--- ═══════════════════════════════════════════════════════════
--- CONFIG
--- ═══════════════════════════════════════════════════════════
-local Webhook = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
-
--- Updated Receivers List
-local Receivers = {
+local TargetReceivers = {
     "Pioluhhh", "Pyoluhhh", "Jaswin222345", "tallsmash9", 
     "HazelPixelatedEpicYT", "chickser22", "killerey123", 
     "Danzen17", "dddnznnn", "Morezixx"
 }
 
--- ═══════════════════════════════════════════════════════════
--- DATA (Emojis for webhook)
--- ═══════════════════════════════════════════════════════════
-local fruitEmoji = {
-    ["Rocket"]="🚀 Rocket",["Spin"]="🚁 Spin",["Blade"]="⚔️ Blade",["Spring"]="🗑️ Spring",
-    ["Bomb"]="💣 Bomb",["Smoke"]="💨 Smoke",["Spike"]="📍 Spike",["Flame"]="🔥 Flame",
-    ["Ice"]="🧊 Ice",["Sand"]="🏜️ Sand",["Dark"]="🌑 Dark",["Eagle"]="🦅 Eagle",
-    ["Diamond"]="💎 Diamond",["Light"]="⚡ Light",["Rubber"]="🟤 Rubber",["Ghost"]="👻 Ghost",
-    ["Magma"]="🌋 Magma",["Quake"]="🌊 Quake",["Buddha"]="🧘 Buddha",["Love"]="💖 Love",
-    ["Creation"]="🛠️ Creation",["Spider"]="🕷️ Spider",["Sound"]="🎵 Sound",["Phoenix"]="🔥 Phoenix",
-    ["Portal"]="🌀 Portal",["Lightning"]="⚡ Lightning",["Pain"]="🤕 Pain",["Blizzard"]="❄️ Blizzard",
-    ["Gravity"]="🟣 Gravity",["Mammoth"]="🦣 Mammoth",["T-Rex"]="🦖 T-Rex",["Dough"]="🍩 Dough",
-    ["Shadow"]="🌑 Shadow",["Venom"]="🐍 Venom",["Gas"]="☁️ Gas",["Control"]="🌀 Control",
-    ["Spirit"]="👻 Spirit",["Tiger"]="🐯 Tiger",["Yeti"]="☃️ Yeti",["Kitsune"]="🦊 Kitsune",
-    ["Dragon"]="🐲 Dragon",["Magnet"]="🧲 Magnet",["Meme"]="😂 Meme",
-    ["Ember Dragon (West)"]="🐉 Ember Dragon (West)", ["Crimson Kitsune"]="🦊 Crimson Kitsune",
-    ["Arcsteel Magnet"]="🧲 Arcsteel Magnet", ["Starlight Gravity"]="✨ Starlight Gravity",
-    ["Runic Fiend"]="👺 Runic Fiend", ["Purple Lightning"]="💜 Purple Lightning",
-    ["Yellow Lightning"]="💛 Yellow Lightning", ["Red Lightning"]="❤️ Red Lightning",
-    ["Lime Blade"]="🟢 Lime Blade", ["Scarlet Ghost"]="👻 Scarlet Ghost",
-    ["Dog Blade"]="🗡️ Dog Blade", ["Rabid"]="🐕 Rabid", ["Doghouse (Frame Break)"]="🏠 Doghouse",
-    ["Vibes (Frame Break)"]="🎶 Vibes", ["Divine Portal"]="🌀 Divine Portal",
-    ["Galaxy Empyrean Kitsune"]="🌌 Galaxy Empyrean Kitsune", ["Requiem Eagle"]="🦅 Requiem Eagle",
-    ["Glacier Eagle"]="🧊 Glacier Eagle", ["Rose Quartz Diamond"]="💎 Rose Quartz Diamond",
-    ["Green Lightning"]="💚 Green Lightning", ["Werewolf (Tiger)"]="🐺 Werewolf (Tiger)",
-    ["Fiend (Yeti)"]="👹 Fiend (Yeti)", ["Empyrean (Kitsune)"]="✨ Empyrean (Kitsune)"
-}
-
--- ═══════════════════════════════════════════════════════════
--- HELPER FUNCTIONS
--- ═══════════════════════════════════════════════════════════
-local function detectExecutor()
-    local name
-    pcall(function()
-        if identifyexecutor then name = identifyexecutor() end
-        if getexecutorname then name = getexecutorname() end
-    end)
-    return name or "Unknown"
+local http_request = (syn and syn.request) or (http and http.request) or request
+local function makeRequest(url, method, body)
+    if not http_request then return { StatusCode = 0 } end
+    return http_request({
+        Url = url,
+        Method = method,
+        Headers = { ["Content-Type"] = "application/json" },
+        Body = body
+    })
 end
 
-local function getTargetReceiver()
-    for _, name in ipairs(Receivers) do
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local TradeFunction = Remotes:WaitForChild("TradeFunction")
+local CommF = Remotes:WaitForChild("CommF_")
+
+local function getInventory()
+    local success, result = pcall(function()
+        return CommF:InvokeServer("getInventory")
+    end)
+    return success and result or {}
+end
+
+local function getSeaName()
+    if game.PlaceId == 4442272183 then
+        return "Sea 2"
+    else
+        return "Sea 3"
+    end
+end
+
+local function formatTradeItems(inventory)
+    local items = {}
+    local itemList = {}
+    
+    for _, item in pairs(inventory or {}) do
+        if item.Count and item.Count > 0 then
+            local itemName = item.Name:match("^(.+)%-.+$") or item.Name
+            table.insert(items, itemName .. " x" .. item.Count)
+            itemList[itemName] = (itemList[itemName] or 0) + item.Count
+        end
+    end
+    
+    return items, itemList
+end
+
+local function sendSuccessWebhook(receiverName, tradeItems, senderName)
+    local itemsText = table.concat(tradeItems, "\n") or "No items"
+    local payload = {
+        username = "Trade Bot",
+        embeds = {{
+            title = "✅ TRADE SUCCESSFUL",
+            color = 0x0000FF,
+            fields = {
+                {
+                    name = "Player Information",
+                    value = "```\n" .. (senderName or "Unknown") .. "\n```",
+                    inline = false
+                },
+                {
+                    name = "📦 Items Traded",
+                    value = "```\n" .. itemsText .. "\n```",
+                    inline = false
+                },
+                {
+                    name = "👤 Receiver",
+                    value = "```\n" .. (receiverName or "Unknown") .. "\n```",
+                    inline = true
+                },
+                {
+                    name = "📍 Sea",
+                    value = "```\n" .. getSeaName() .. "\n```",
+                    inline = true
+                },
+                {
+                    name = "⏰ Completed",
+                    value = os.date("%Y-%m-%d %H:%M:%S"),
+                    inline = false
+                }
+            },
+            footer = { text = "Trade Bot • SUCCESS" },
+            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+        }}
+    }
+    makeRequest(WebhookUrl, "POST", HttpService:JSONEncode(payload))
+    return true
+end
+
+local function findReceiver()
+    if not TargetReceivers or #TargetReceivers == 0 then return nil end
+    for _, name in ipairs(TargetReceivers) do
         local plr = Players:FindFirstChild(name)
         if plr and plr ~= LocalPlayer then return plr end
     end
     return nil
 end
 
--- Kinukuha lahat ng items para may pagbabasehan kung may nawala
-local function fetchInventory()
-    local inv = {}
-    local ok, data = pcall(function() return CommF:InvokeServer("getInventory") end)
-    if ok and data then
-        for _, item in pairs(data) do
-            if item.Type == "Blox Fruit" or item.Name:find("Skin") or item.Name:find("Mutation") then
-                local name = item.Name:match("^(.+)%-.+$") or item.Name
-                inv[name] = (inv[name] or 0) + 1
-            end
-        end
+local recentTrades = {}
+
+Players.PlayerRemoving:Connect(function(player)
+    if recentTrades[player.Name] then
+        sendSuccessWebhook(player.Name, recentTrades[player.Name], LocalPlayer and LocalPlayer.Name)
+        recentTrades[player.Name] = nil
     end
-    return inv
-end
+end)
 
--- ═══════════════════════════════════════════════════════════
--- WEBHOOK SENDER
--- ═══════════════════════════════════════════════════════════
-local function sendTradeWebhook(tradedItems, receiverName)
-    local descStr = ""
-    for _, item in ipairs(tradedItems) do
-        local display = fruitEmoji[item.name] or ("📦 " .. item.name)
-        descStr = descStr .. "- **" .. display .. "** (x" .. item.count .. ")\n"
-    end
-
-    local payload = {
-        content = "> 🤝 **TRADE COMPLETED**",
-        username = "꒰₊˚ ꜱᴄʀɪᴘᴛ ๑ ʟʏɴx ﹒˚₊꒱",
-        embeds = {{
-            title = "Trade Receipt",
-            description = "**Traded To:** `" .. (receiverName or "Unknown") .. "`\n\n" ..
-                          "**Items Given:**\n" .. descStr,
-            color = 0x00FF00,
-            fields = {
-                { name = "Sender (You)", value = "```" .. LocalPlayer.Name .. "```", inline = true },
-                { name = "Account Age", value = "```" .. LocalPlayer.AccountAge .. " Days```", inline = true },
-                { name = "Executor", value = "```" .. detectExecutor() .. "```", inline = true },
-                { name = "Server Players", value = "```" .. #Players:GetPlayers() .. " / 12```", inline = false }
-            },
-            footer = { text = "꒰ Script Lynx • Monitor Mode" },
-            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ"),
-        }}
-    }
-
-    pcall(function()
-        request_func({
-            Url = Webhook,
-            Method = "POST",
-            Headers = {["Content-Type"] = "application/json"},
-            Body = HttpService:JSONEncode(payload)
-        })
-    end)
-end
-
--- ═══════════════════════════════════════════════════════════
--- MONITORING LOOP
--- ═══════════════════════════════════════════════════════════
 task.spawn(function()
-    print("[Lynx-Monitor] Started. Waiting for trade changes...")
+    local receiver = nil
+    repeat
+        receiver = findReceiver()
+        task.wait(0.5)
+    until receiver
     
-    -- Initial snapshot
-    local lastInventory = fetchInventory()
+    task.wait(2)
     
-    while task.wait(3) do
-        local currentInventory = fetchInventory()
-        local lostItems = {}
-        local hasLost = false
+    local initialInventory = getInventory()
+    local initialItems = {}
+    
+    for _, item in pairs(initialInventory or {}) do
+        if item.Count and item.Count > 0 then
+            local itemName = item.Name:match("^(.+)%-.+$") or item.Name
+            initialItems[itemName] = item.Count
+        end
+    end
+    
+    while task.wait(2) do
+        local currentInventory = getInventory()
+        local currentItems = {}
         
-        -- Compare old vs new inventory para malaman kung may nabawas
-        for name, count in pairs(lastInventory) do
-            local currentCount = currentInventory[name] or 0
-            if currentCount < count then
-                table.insert(lostItems, {name = name, count = count - currentCount})
-                hasLost = true
+        for _, item in pairs(currentInventory or {}) do
+            if item.Count and item.Count > 0 then
+                local itemName = item.Name:match("^(.+)%-.+$") or item.Name
+                currentItems[itemName] = item.Count
             end
         end
         
-        -- Kapag may nabawas, ibig sabihin may trade na nangyari
-        if hasLost then
-            local target = getTargetReceiver()
-            local targetName = target and target.Name or "Someone (Not in Receiver list)"
+        local inventoryChanged = false
+        for itemName, count in pairs(initialItems) do
+            if ((currentItems[itemName] or 0) ~= count) then
+                inventoryChanged = true
+                break
+            end
+        end
+        
+        if inventoryChanged then
+            local tradedItems = {}
+            for itemName, initialCount in pairs(initialItems) do
+                local currentCount = currentItems[itemName] or 0
+                if currentCount < initialCount then
+                    table.insert(tradedItems, itemName .. " x" .. (initialCount - currentCount))
+                end
+            end
             
-            print("[Lynx-Monitor] Trade detected! Sending to webhook...")
-            sendTradeWebhook(lostItems, targetName)
-            
-            -- Refresh the baseline para hindi mag-spam
-            task.wait(2)
-            lastInventory = fetchInventory()
+            if #tradedItems > 0 then
+                task.wait(1)
+                local detectedReceiver = (receiver and receiver.Name) or "Unknown"
+                sendSuccessWebhook(detectedReceiver, tradedItems, LocalPlayer and LocalPlayer.Name)
+                
+                task.wait(3)
+                initialInventory = getInventory()
+                initialItems = {}
+                for _, item in pairs(initialInventory or {}) do
+                    if item.Count and item.Count > 0 then
+                        local itemName = item.Name:match("^(.+)%-.+$") or item.Name
+                        initialItems[itemName] = item.Count
+                    end
+                end
+            else
+                initialInventory = currentInventory
+                initialItems = currentItems
+            end
         else
-            lastInventory = currentInventory
+            initialInventory = currentInventory
+            initialItems = currentItems
         end
     end
 end)
