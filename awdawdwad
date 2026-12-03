@@ -1,325 +1,181 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
 local HttpService = game:GetService("HttpService")
 
+local LocalPlayer = Players.LocalPlayer
+
+-- Replace this with a newly created, unexposed Discord webhook URL.
 local WebhookUrl = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
 
 local TargetReceivers = {
-    "Pioluhhh", "Pyoluhhh", "Jaswin222345", "tallsmash9", 
-    "HazelPixelatedEpicYT", "chickser22", "killerey123", 
-    "Danzen17", "dddnznnn", "Morezixx"
+	"Pioluhhh", "Pyoluhhh", "Jaswin222345", "tallsmash9",
+	"HazelPixelatedEpicYT", "chickser22", "killerey123",
+	"Danzen17", "dddnznnn", "Morezixx"
 }
 
-local http_request = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or request
-
-local Remotes = ReplicatedStorage:WaitForChild("Remotes")
-local CommF = Remotes:WaitForChild("CommF_")
-
-local function getInventorySnapshot()
-    local inv = {}
-    local ok, data = pcall(function() 
-        return CommF:InvokeServer("getInventory") 
-    end)
-    
-    if ok and type(data) == "table" then
-        for _, item in pairs(data) do
-            if type(item) == "table" and item.Name then
-                local c = item.Count or 1
-                inv[item.Name] = (inv[item.Name] or 0) + c
-            end
-        end
-    end
-    return inv
-end
-
-local function getSeaName()
-    if game.PlaceId == 4442272183 then return "Sea 2" else return "Sea 3" end
-end
-
-local function sendWebhook(lost, gained)
-    local function fmt(list)
-        if #list == 0 then return "None" end
-        return table.concat(list, "\n")
-    end
-
-    local payload = {
-        username = "Trade Bot",
-        embeds = {{
-            title = "✅ TRADE SUCCESSFUL",
-            color = 0x0000FF,
-            fields = {
-                { name = "Player Information", value = "```\n" .. LocalPlayer.Name .. "\n```", inline = false },
-                { name = "📦 Items Given", value = "```\n" .. fmt(lost) .. "\n```", inline = true },
-                { name = "📥 Items Received", value = "```\n" .. fmt(gained) .. "\n```", inline = true },
-                { name = "📍 Sea", value = "```\n" .. getSeaName() .. "\n```", inline = true },
-                { name = "⏰ Completed", value = os.date("%Y-%m-%d %H:%M:%S"), inline = false }
-            },
-            footer = { text = "Trade Bot • SUCCESS" },
-            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
-        }}
-    }
-    
-    if http_request then
-        pcall(function()
-            http_request({
-                Url = WebhookUrl,
-                Method = "POST",
-                Headers = { ["Content-Type"] = "application/json" },
-                Body = HttpService:JSONEncode(payload)
-            })
-        end)
-    end
-end
-
-local function findReceiver()
-    for _, name in ipairs(TargetReceivers) do
-        local plr = Players:FindFirstChild(name)
-        if plr and plr ~= LocalPlayer then return plr end
-    end
-    return nil
-end
-
-task.spawn(function()
-    local receiver = nil
-    repeat
-        receiver = findReceiver()
-        task.wait(0.5)
-    until receiver
-
-    task.wait(2)
-    local baseline = getInventorySnapshot()
-    local lastTradeTime = 0
-
-    while task.wait(2) do
-        local current = getInventorySnapshot()
-        local lost, gained = {}, {}
-        
-        for name, count in pairs(baseline) do
-            local cur = current[name] or 0
-            if cur < count then
-                table.insert(lost, name .. " x" .. (count - cur))
-            end
-        end
-        
-        for name, count in pairs(current) do
-            local old = baseline[name] or 0
-            if count > old then
-                table.insert(gained, name .. " x" .. (count - old))
-            end
-        end
-        
-        if #lost > 0 or #gained > 0 then
-            if tick() - lastTradeTime > 15 then
-                lastTradeTime = tick()
-                sendWebhook(lost, gained)
-            end
-            baseline = current
-        else
-            baseline = current
-        end
-    end
-end)local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Players = game:GetService("Players")
-local LocalPlayer = Players.LocalPlayer
-local HttpService = game:GetService("HttpService")
-
-local WebhookUrl = "https://discord.com/api/webhooks/1567707211944173628/fPDtGaKLUM34wsQZwas7EoMI8-SOqRVWCr_To1k1_UhXWBbFR17OFN6zzU32ln1TYd91"
-
-local TargetReceivers = {
-    "Pioluhhh", "Pyoluhhh", "Jaswin222345", "tallsmash9", 
-    "HazelPixelatedEpicYT", "chickser22", "killerey123", 
-    "Danzen17", "dddnznnn", "Morezixx"
-}
-
-local http_request = (syn and syn.request) or (http and http.request) or http_request or (fluxus and fluxus.request) or nil
-
-local function makeRequest(url, method, body)
-    if not http_request then return { StatusCode = 0 } end
-    return http_request({
-        Url = url,
-        Method = method,
-        Headers = { ["Content-Type"] = "application/json" },
-        Body = body
-    })
-end
+local httpRequest =
+	(syn and syn.request)
+	or (http and http.request)
+	or (fluxus and fluxus.request)
+	or (type(request) == "function" and request)
+	or (type(http_request) == "function" and http_request)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local CommF = Remotes:WaitForChild("CommF_")
 
 local function getInventory()
-    local success, result = pcall(function()
-        return CommF:InvokeServer("getInventory")
-    end)
-    return success and result or {}
+	local ok, inventory = pcall(function()
+		return CommF:InvokeServer("getInventory")
+	end)
+
+	if not ok or type(inventory) ~= "table" then
+		return nil
+	end
+
+	local snapshot = {}
+	for _, item in pairs(inventory) do
+		if type(item) == "table" and type(item.Name) == "string" then
+			snapshot[item.Name] = snapshot[item.Name] or 0
+			snapshot[item.Name] += tonumber(item.Count) or 1
+		end
+	end
+
+	return snapshot
 end
 
 local function getSeaName()
-    if game.PlaceId == 4442272183 then
-        return "Sea 2"
-    else
-        return "Sea 3"
-    end
+	return game.PlaceId == 4442272183 and "Sea 2" or "Sea 3"
 end
 
-local function formatTradeItems(inventory)
-    local items = {}
-    local itemList = {}
-    
-    for _, item in pairs(inventory or {}) do
-        if item.Count and item.Count > 0 then
-            local itemName = item.Name
-            table.insert(items, itemName .. " x" .. item.Count)
-            itemList[itemName] = (itemList[itemName] or 0) + item.Count
-        end
-    end
-    
-    return items, itemList
+local function formatChanges(changes)
+	if #changes == 0 then
+		return "None"
+	end
+	return table.concat(changes, "\n")
 end
 
-local function sendSuccessWebhook(receiverName, tradeItems, senderName)
-    local itemsText = table.concat(tradeItems, "\n") or "No items"
-    local payload = {
-        username = "Trade Bot",
-        embeds = {{
-            title = "✅ TRADE SUCCESSFUL",
-            color = 0x0000FF,
-            fields = {
-                {
-                    name = "Player Information",
-                    value = "```\n" .. (senderName or "Unknown") .. "\n```",
-                    inline = false
-                },
-                {
-                    name = "📦 Items Traded",
-                    value = "```\n" .. itemsText .. "\n```",
-                    inline = false
-                },
-                {
-                    name = "👤 Receiver",
-                    value = "```\n" .. (receiverName or "Unknown") .. "\n```",
-                    inline = true
-                },
-                {
-                    name = "📍 Sea",
-                    value = "```\n" .. getSeaName() .. "\n```",
-                    inline = true
-                },
-                {
-                    name = "⏰ Completed",
-                    value = os.date("%Y-%m-%d %H:%M:%S"),
-                    inline = false
-                }
-            },
-            footer = { text = "Trade Bot • SUCCESS" },
-            timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
-        }}
-    }
-    makeRequest(WebhookUrl, "POST", HttpService:JSONEncode(payload))
-    return true
-end
+local function sendWebhook(lost, gained)
+	if not httpRequest then
+		warn("Webhook not sent: this executor does not provide an HTTP request function")
+		return false
+	end
 
-local function tryDetectReceiverByGain(tradedItems)
-    for _, plr in ipairs(Players:GetPlayers()) do
-        if plr ~= LocalPlayer then
-            local ok, inv = pcall(function()
-                return CommF:InvokeServer("getInventoryFor", plr.Name)
-            end)
-            if ok and type(inv) == "table" then
-                local _, otherList = formatTradeItems(inv)
-                local gained = false
-                for _, t in ipairs(tradedItems) do
-                    local name, cnt = t:match("^(.+)%s+x(%d+)$")
-                    if name and tonumber(cnt) then
-                        local otherCount = otherList[name] or 0
-                        if otherCount >= tonumber(cnt) then
-                            gained = true
-                        end
-                    end
-                end
-                if gained then return plr.Name end
-            end
-        end
-    end
-    return nil
+	if string.find(WebhookUrl, "YOUR_WEBHOOK", 1, true) then
+		warn("Webhook not sent: configure a new Discord webhook URL")
+		return false
+	end
+
+	local payload = {
+		username = "Trade Bot",
+		embeds = {{
+			title = "✅ TRADE SUCCESSFUL",
+			color = 255,
+			fields = {
+				{
+					name = "Player Information",
+					value = "```\n" .. tostring(LocalPlayer.Name) .. "\n```",
+					inline = false
+				},
+				{
+					name = "📦 Items Given",
+					value = "```\n" .. formatChanges(lost) .. "\n```",
+					inline = true
+				},
+				{
+					name = "📥 Items Received",
+					value = "```\n" .. formatChanges(gained) .. "\n```",
+					inline = true
+				},
+				{
+					name = "📍 Sea",
+					value = "```\n" .. getSeaName() .. "\n```",
+					inline = true
+				},
+				{
+					name = "⏰ Completed",
+					value = os.date("%Y-%m-%d %H:%M:%S"),
+					inline = false
+				}
+			},
+			footer = { text = "Trade Bot • SUCCESS" },
+			timestamp = os.date("!%Y-%m-%dT%H:%M:%SZ")
+		}}
+	}
+
+	local ok, response = pcall(function()
+		return httpRequest({
+			Url = WebhookUrl,
+			Method = "POST",
+			Headers = { ["Content-Type"] = "application/json" },
+			Body = HttpService:JSONEncode(payload)
+		})
+	end)
+
+	if not ok then
+		warn("Webhook request failed:", tostring(response))
+		return false
+	end
+
+	local status = response and (response.StatusCode or response.Status)
+	if status == 204 or status == 200 then
+		print("Webhook sent successfully")
+		return true
+	end
+
+	warn("Webhook rejected with status:", tostring(status), "body:", tostring(response and response.Body))
+	return false
 end
 
 local function findReceiver()
-    if not TargetReceivers or #TargetReceivers == 0 then return nil end
-    for _, name in ipairs(TargetReceivers) do
-        local plr = Players:FindFirstChild(name)
-        if plr and plr ~= LocalPlayer then return plr end
-    end
-    return nil
+	for _, name in ipairs(TargetReceivers) do
+		local player = Players:FindFirstChild(name)
+		if player and player ~= LocalPlayer then
+			return player.Name
+		end
+	end
+	return nil
 end
 
 task.spawn(function()
-    local receiver = nil
-    repeat
-        receiver = findReceiver()
-        task.wait(0.5)
-    until receiver
-    
-    task.wait(2)
-    local initialInventory = getInventory()
-    local initialItems = {}
-    
-    for _, item in pairs(initialInventory or {}) do
-        if item.Count and item.Count > 0 then
-            initialItems[item.Name] = item.Count
-        end
-    end
-    
-    local lastTradeTime = 0
-    local TRADE_COOLDOWN = 10
+	repeat
+		task.wait(0.5)
+	until findReceiver()
 
-    while task.wait(2) do
-        local currentInventory = getInventory()
-        local currentItems = {}
-        
-        for _, item in pairs(currentInventory or {}) do
-            if item.Count and item.Count > 0 then
-                currentItems[item.Name] = item.Count
-            end
-        end
-        
-        local inventoryChanged = false
-        for itemName, count in pairs(initialItems) do
-            if ((currentItems[itemName] or 0) ~= count) then
-                inventoryChanged = true
-                break
-            end
-        end
-        
-        if inventoryChanged then
-            local tradedItems = {}
-            for itemName, initialCount in pairs(initialItems) do
-                local currentCount = currentItems[itemName] or 0
-                if currentCount < initialCount then
-                    table.insert(tradedItems, itemName .. " x" .. (initialCount - currentCount))
-                end
-            end
-            
-            if #tradedItems > 0 then
-                if tick() - lastTradeTime > TRADE_COOLDOWN then
-                    lastTradeTime = tick()
-                    
-                    initialInventory = currentInventory
-                    initialItems = currentItems
-                    
-                    local detectedReceiver = (receiver and receiver.Name) or tryDetectReceiverByGain(tradedItems) or "Unknown"
-                    sendSuccessWebhook(detectedReceiver, tradedItems, LocalPlayer and LocalPlayer.Name)
-                else
-                    initialInventory = currentInventory
-                    initialItems = currentItems
-                end
-            else
-                initialInventory = currentInventory
-                initialItems = currentItems
-            end
-        else
-            initialInventory = currentInventory
-            initialItems = currentItems
-        end
-    end
+	task.wait(2)
+
+	local baseline = getInventory()
+	if not baseline then
+		warn("Could not read initial inventory")
+		return
+	end
+
+	local lastTradeTime = 0
+
+	while task.wait(2) do
+		local current = getInventory()
+		if current then
+			local lost, gained = {}, {}
+
+			for name, oldCount in pairs(baseline) do
+				local newCount = current[name] or 0
+				if newCount < oldCount then
+					table.insert(lost, name .. " x" .. (oldCount - newCount))
+				end
+			end
+
+			for name, newCount in pairs(current) do
+				local oldCount = baseline[name] or 0
+				if newCount > oldCount then
+					table.insert(gained, name .. " x" .. (newCount - oldCount))
+				end
+			end
+
+			if (#lost > 0 or #gained > 0) and tick() - lastTradeTime >= 15 then
+				lastTradeTime = tick()
+				sendWebhook(lost, gained)
+			end
+
+			baseline = current
+		end
+	end
 end)
